@@ -93,6 +93,63 @@ test('message router module exposes a factory', () => {
   assert.equal(typeof api?.createMessageRouter, 'function');
 });
 
+test('VERIFY_HOTMAIL_ACCOUNTS verifies pending Hotmail accounts and records failures', async () => {
+  const source = fs.readFileSync('background/message-router.js', 'utf8');
+  const globalScope = { console };
+  const api = new Function('self', `${source}; return self.MultiPageBackgroundMessageRouter;`)(globalScope);
+  const logs = [];
+  const currentSelections = [];
+  let state = {
+    hotmailAccounts: [
+      { id: 'a1', email: 'ok@hotmail.com', status: 'pending', used: false },
+      { id: 'a2', email: 'bad@hotmail.com', status: 'pending', used: false },
+      { id: 'a3', email: 'ready@hotmail.com', status: 'authorized', used: false },
+      { id: 'a4', email: 'used@hotmail.com', status: 'pending', used: true },
+    ],
+  };
+
+  const normalizeHotmailAccounts = (accounts = []) => accounts.map((account) => ({ ...account }));
+  const findHotmailAccount = (accounts = [], accountId = '') => accounts.find((account) => account.id === accountId) || null;
+  const router = api.createMessageRouter({
+    addLog: async (message, level) => logs.push({ message, level }),
+    findHotmailAccount,
+    getState: async () => ({ ...state, hotmailAccounts: state.hotmailAccounts.map((account) => ({ ...account })) }),
+    normalizeHotmailAccounts,
+    setCurrentHotmailAccount: async (accountId) => {
+      currentSelections.push(accountId);
+      return findHotmailAccount(state.hotmailAccounts, accountId);
+    },
+    syncHotmailAccounts: async (accounts) => {
+      state = { ...state, hotmailAccounts: normalizeHotmailAccounts(accounts) };
+    },
+    verifyHotmailAccount: async (accountId) => {
+      if (accountId === 'a2') {
+        throw new Error('invalid refresh token');
+      }
+      const account = findHotmailAccount(state.hotmailAccounts, accountId);
+      const nextAccount = { ...account, status: 'authorized', lastError: '', lastAuthAt: 123 };
+      state = {
+        ...state,
+        hotmailAccounts: state.hotmailAccounts.map((item) => (item.id === accountId ? nextAccount : item)),
+      };
+      return { account: nextAccount, messageCount: 7 };
+    },
+  });
+
+  const response = await router.handleMessage({ type: 'VERIFY_HOTMAIL_ACCOUNTS', payload: {} });
+
+  assert.equal(response.ok, true);
+  assert.equal(response.successCount, 1);
+  assert.equal(response.failureCount, 1);
+  assert.deepEqual(response.results.map((result) => result.accountId), ['a1', 'a2']);
+  assert.deepEqual(currentSelections, ['a1']);
+  assert.equal(findHotmailAccount(response.accounts, 'a1').status, 'authorized');
+  assert.equal(findHotmailAccount(response.accounts, 'a2').status, 'error');
+  assert.equal(findHotmailAccount(response.accounts, 'a2').lastError, 'invalid refresh token');
+  assert.ok(logs.some((entry) => entry.level === 'ok' && entry.message.includes('ok@hotmail.com')));
+  assert.ok(logs.some((entry) => entry.level === 'warn' && entry.message.includes('bad@hotmail.com')));
+});
+
 test('SAVE_SETTING broadcasts free phone reuse setting updates for realtime sidepanel sync', async () => {
   const source = fs.readFileSync('background/message-router.js', 'utf8');
   const globalScope = { console };

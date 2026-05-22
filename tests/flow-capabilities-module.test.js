@@ -47,6 +47,28 @@ test('flow capability registry keeps OpenAI phone signup available only when run
   assert.deepEqual(plusLockedState.effectiveSignupMethods, ['email']);
 });
 
+test('flow capability registry treats codex as OpenAI capabilities for sidepanel settings', () => {
+  const api = loadApi();
+  const registry = api.createFlowCapabilityRegistry();
+
+  const capabilityState = registry.resolveSidepanelCapabilities({
+    state: {
+      activeFlowId: 'codex',
+      panelMode: 'sub2api',
+      phoneVerificationEnabled: true,
+      plusModeEnabled: true,
+      contributionMode: false,
+      signupMethod: 'email',
+    },
+  });
+
+  assert.equal(capabilityState.activeFlowId, 'openai');
+  assert.equal(capabilityState.canShowPhoneSettings, true);
+  assert.equal(capabilityState.canShowPlusSettings, true);
+  assert.equal(capabilityState.canShowLuckmail, true);
+  assert.deepEqual(capabilityState.availablePlusAccountAccessStrategies, ['oauth', 'sub2api_codex_session']);
+});
+
 test('flow capability registry defaults unknown flows to minimal non-phone capabilities', () => {
   const api = loadApi();
   const registry = api.createFlowCapabilityRegistry();

@@ -30,6 +30,11 @@
       return accounts.slice();
     }
 
+    function getHotmailVerificationCandidates() {
+      return helpers.getHotmailAccounts()
+        .filter((account) => account && !account.used && account.status !== 'authorized');
+    }
+
     function getHotmailBulkActionText(mode, count) {
       if (typeof hotmailUtils.getHotmailBulkActionLabel === 'function') {
         return hotmailUtils.getHotmailBulkActionLabel(mode, count);
@@ -64,6 +69,13 @@
         dom.btnToggleHotmailList.textContent = getHotmailListToggleText(listExpanded, count);
         dom.btnToggleHotmailList.setAttribute('aria-expanded', String(listExpanded));
         dom.btnToggleHotmailList.disabled = count === 0;
+      }
+      if (dom.btnVerifyHotmailAccounts) {
+        const candidates = getHotmailVerificationCandidates();
+        dom.btnVerifyHotmailAccounts.textContent = candidates.length > 0
+          ? `批量校验（${candidates.length}）`
+          : '批量校验';
+        dom.btnVerifyHotmailAccounts.disabled = candidates.length === 0;
       }
       if (dom.hotmailListShell) {
         dom.hotmailListShell.classList.toggle('is-expanded', listExpanded);
@@ -433,6 +445,46 @@
       }
     }
 
+    async function handleVerifyHotmailAccounts() {
+      if (actionInFlight) return;
+      const candidates = getHotmailVerificationCandidates();
+      if (!candidates.length) {
+        helpers.showToast('没有待校验的 Hotmail 账号。', 'warn');
+        return;
+      }
+
+      const confirmed = await helpers.openConfirmModal({
+        title: '批量校验 Hotmail',
+        message: `将按顺序校验 ${candidates.length} 个未用且待校验/异常的 Hotmail 账号。失败账号会标记为异常，成功账号会标记为可用。是否继续？`,
+        confirmLabel: '开始校验',
+        confirmVariant: 'btn-primary',
+      });
+      if (!confirmed) {
+        return;
+      }
+
+      actionInFlight = true;
+      dom.btnVerifyHotmailAccounts.disabled = true;
+      try {
+        const response = await runtime.sendMessage({
+          type: 'VERIFY_HOTMAIL_ACCOUNTS',
+          source: 'sidepanel',
+          payload: { accountIds: candidates.map((account) => account.id) },
+        });
+        if (response?.error) throw new Error(response.error);
+        if (Array.isArray(response.accounts)) {
+          state.syncLatestState({ hotmailAccounts: response.accounts });
+          refreshHotmailSelectionUI();
+        }
+        helpers.showToast(`批量校验完成：成功 ${response.successCount || 0}，失败 ${response.failureCount || 0}`, response.failureCount ? 'warn' : 'success', 3200);
+      } catch (err) {
+        helpers.showToast(`批量校验失败：${err.message}`, 'error');
+      } finally {
+        actionInFlight = false;
+        updateHotmailListViewport();
+      }
+    }
+
     async function handleAccountListClick(event) {
       const actionButton = event.target.closest('[data-account-action]');
       if (!actionButton || actionInFlight) {
@@ -583,6 +635,7 @@
 
       dom.btnAddHotmailAccount?.addEventListener('click', handleAddHotmailAccount);
       dom.btnImportHotmailAccounts?.addEventListener('click', handleImportHotmailAccounts);
+      dom.btnVerifyHotmailAccounts?.addEventListener('click', handleVerifyHotmailAccounts);
       dom.inputHotmailSearch?.addEventListener('input', (event) => {
         searchTerm = normalizeSearchText(event.target.value);
         renderHotmailAccounts();

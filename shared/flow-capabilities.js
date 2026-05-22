@@ -86,6 +86,9 @@
 
   function normalizeFlowId(value = '', fallback = DEFAULT_FLOW_ID) {
     const normalized = String(value || '').trim().toLowerCase();
+    if (normalized === 'codex') {
+      return DEFAULT_FLOW_ID;
+    }
     if (normalized) {
       return normalized;
     }

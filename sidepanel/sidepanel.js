@@ -197,6 +197,9 @@ const rowPlusHostedCheckoutOauthDelay = document.getElementById('row-plus-hosted
 const inputPlusHostedCheckoutOauthDelaySeconds = document.getElementById('input-plus-hosted-checkout-oauth-delay-seconds');
 const rowPlusCheckoutConversionProxy = document.getElementById('row-plus-checkout-conversion-proxy');
 const inputPlusCheckoutConversionProxy = document.getElementById('input-plus-checkout-conversion-proxy');
+const rowManualCheckoutUrl = document.getElementById('row-manual-checkout-url');
+const inputManualCheckoutUrl = document.getElementById('input-manual-checkout-url');
+const btnOpenCheckoutFromUrl = document.getElementById('btn-open-checkout-from-url');
 const rowHostedCheckoutVerificationUrl = document.getElementById('row-hosted-checkout-verification-url');
 const inputHostedCheckoutVerificationUrl = document.getElementById('input-hosted-checkout-verification-url');
 const rowHostedCheckoutManualFetch = document.getElementById('row-hosted-checkout-manual-fetch');
@@ -360,6 +363,7 @@ const btnAddHotmailAccount = document.getElementById('btn-add-hotmail-account');
 const btnImportHotmailAccounts = document.getElementById('btn-import-hotmail-accounts');
 const btnToggleHotmailForm = document.getElementById('btn-toggle-hotmail-form');
 const btnHotmailUsageGuide = document.getElementById('btn-hotmail-usage-guide');
+const btnVerifyHotmailAccounts = document.getElementById('btn-verify-hotmail-accounts');
 const btnClearUsedHotmailAccounts = document.getElementById('btn-clear-used-hotmail-accounts');
 const btnDeleteAllHotmailAccounts = document.getElementById('btn-delete-all-hotmail-accounts');
 const btnToggleHotmailList = document.getElementById('btn-toggle-hotmail-list');
@@ -453,6 +457,8 @@ const rowNexSmsApiKey = document.getElementById('row-nex-sms-api-key');
 const rowNexSmsCountry = document.getElementById('row-nex-sms-country');
 const rowNexSmsCountryFallback = document.getElementById('row-nex-sms-country-fallback');
 const rowNexSmsServiceCode = document.getElementById('row-nex-sms-service-code');
+const rowOtpUrlPool = document.getElementById('row-otp-url-pool');
+const rowOtpUrlPoolNote = document.getElementById('row-otp-url-pool-note');
 const rowHeroSmsRuntimePair = document.getElementById('row-hero-sms-runtime-pair');
 const rowHeroSmsCurrentNumber = document.getElementById('row-hero-sms-current-number');
 const rowHeroSmsCurrentCountdown = document.getElementById('row-hero-sms-current-countdown');
@@ -478,6 +484,7 @@ const inputFiveSimProduct = document.getElementById('input-five-sim-product');
 const inputNexSmsApiKey = document.getElementById('input-nex-sms-api-key');
 const btnToggleNexSmsApiKey = document.getElementById('btn-toggle-nex-sms-api-key');
 const inputNexSmsServiceCode = document.getElementById('input-nex-sms-service-code');
+const inputOtpUrlPool = document.getElementById('input-otp-url-pool');
 const inputHeroSmsMinPrice = document.getElementById('input-hero-sms-min-price');
 const inputHeroSmsMaxPrice = document.getElementById('input-hero-sms-max-price');
 const inputHeroSmsPreferredPrice = document.getElementById('input-hero-sms-preferred-price');
@@ -647,11 +654,13 @@ const PHONE_SMS_PROVIDER_HERO = 'hero-sms';
 const PHONE_SMS_PROVIDER_FIVE_SIM = '5sim';
 const PHONE_SMS_PROVIDER_HERO_SMS = PHONE_SMS_PROVIDER_HERO;
 const PHONE_SMS_PROVIDER_NEXSMS = 'nexsms';
+const PHONE_SMS_PROVIDER_OTP_URL_POOL = 'otp-url-pool';
 const DEFAULT_PHONE_SMS_PROVIDER = PHONE_SMS_PROVIDER_HERO;
 const DEFAULT_PHONE_SMS_PROVIDER_ORDER = Object.freeze([
   PHONE_SMS_PROVIDER_HERO,
   PHONE_SMS_PROVIDER_FIVE_SIM,
   PHONE_SMS_PROVIDER_NEXSMS,
+  PHONE_SMS_PROVIDER_OTP_URL_POOL,
 ]);
 const DEFAULT_FIVE_SIM_COUNTRY_ORDER = Object.freeze(['thailand']);
 const DEFAULT_FIVE_SIM_OPERATOR = 'any';
@@ -3770,6 +3779,9 @@ function collectSettingsPayload() {
   const nexSmsApiKeyValue = typeof inputNexSmsApiKey !== 'undefined' && inputNexSmsApiKey
     ? String(inputNexSmsApiKey.value || '')
     : String(latestState?.nexSmsApiKey || '');
+  const otpUrlPoolTextValue = typeof inputOtpUrlPool !== 'undefined' && inputOtpUrlPool
+    ? String(inputOtpUrlPool.value || '').trim()
+    : String(latestState?.otpUrlPoolText || '').trim();
   const defaultHeroSmsReuseEnabled = typeof DEFAULT_HERO_SMS_REUSE_ENABLED !== 'undefined'
     ? DEFAULT_HERO_SMS_REUSE_ENABLED
     : true;
@@ -4313,6 +4325,13 @@ function collectSettingsPayload() {
     plusCheckoutConversionProxyUrl: typeof inputPlusCheckoutConversionProxy !== 'undefined' && inputPlusCheckoutConversionProxy
       ? normalizePlusCheckoutConversionProxyUrlValue(inputPlusCheckoutConversionProxy.value)
       : '',
+    manualCheckoutUrl: (() => {
+      const inlineInput = document.getElementById('input-checkout-url-inline');
+      if (inlineInput && String(inlineInput.value || '').trim()) {
+        return String(inlineInput.value || '').trim();
+      }
+      return '';
+    })(),
     hostedCheckoutVerificationPopupDelaySeconds: typeof inputHostedCheckoutVerificationPopupDelaySeconds !== 'undefined' && inputHostedCheckoutVerificationPopupDelaySeconds
       ? normalizeHostedCheckoutVerificationPopupDelaySeconds(inputHostedCheckoutVerificationPopupDelaySeconds.value)
       : 4,
@@ -4350,6 +4369,10 @@ function collectSettingsPayload() {
     nexSmsApiKey: nexSmsApiKeyValue,
     nexSmsCountryOrder: nexSmsCountryOrderValue,
     nexSmsServiceCode: nexSmsServiceCodeValue,
+    otpUrlPoolText: otpUrlPoolTextValue,
+    otpUrlPoolUsage: latestState?.otpUrlPoolUsage && typeof latestState.otpUrlPoolUsage === 'object'
+      ? latestState.otpUrlPoolUsage
+      : {},
     phoneSmsReuseEnabled: phoneSmsReuseEnabledValue,
     heroSmsReuseEnabled: heroSmsReuseEnabledValue,
     freePhoneReuseEnabled: freePhoneReuseEnabledValue,
@@ -4435,12 +4458,18 @@ function normalizePhoneSmsProvider(value = '') {
   const nexSmsProvider = typeof PHONE_SMS_PROVIDER_NEXSMS !== 'undefined'
     ? PHONE_SMS_PROVIDER_NEXSMS
     : 'nexsms';
+  const otpUrlPoolProvider = typeof PHONE_SMS_PROVIDER_OTP_URL_POOL !== 'undefined'
+    ? PHONE_SMS_PROVIDER_OTP_URL_POOL
+    : 'otp-url-pool';
   const normalized = String(value || '').trim().toLowerCase();
   if (normalized === PHONE_SMS_PROVIDER_FIVE_SIM) {
     return PHONE_SMS_PROVIDER_FIVE_SIM;
   }
   if (normalized === nexSmsProvider) {
     return nexSmsProvider;
+  }
+  if (normalized === otpUrlPoolProvider) {
+    return otpUrlPoolProvider;
   }
   return PHONE_SMS_PROVIDER_HERO_SMS;
 }
@@ -4471,7 +4500,20 @@ function getPhoneSmsProviderLabel(provider = getSelectedPhoneSmsProvider()) {
   if (typeof window !== 'undefined' && window.PhoneSmsProviderRegistry?.getProviderLabel) {
     return window.PhoneSmsProviderRegistry.getProviderLabel(provider);
   }
-  return normalizePhoneSmsProvider(provider) === PHONE_SMS_PROVIDER_FIVE_SIM ? '5sim' : 'HeroSMS';
+  const normalizedProvider = normalizePhoneSmsProvider(provider);
+  if (normalizedProvider === PHONE_SMS_PROVIDER_FIVE_SIM) {
+    return '5sim';
+  }
+  if (normalizedProvider === PHONE_SMS_PROVIDER_NEXSMS) {
+    return 'NexSMS';
+  }
+  const otpUrlPoolProvider = typeof PHONE_SMS_PROVIDER_OTP_URL_POOL !== 'undefined'
+    ? PHONE_SMS_PROVIDER_OTP_URL_POOL
+    : 'otp-url-pool';
+  if (normalizedProvider === otpUrlPoolProvider) {
+    return 'OTP URL 池';
+  }
+  return 'HeroSMS';
 }
 
 function isFiveSimProviderSelected() {
@@ -4663,7 +4705,7 @@ function normalizePhoneSmsProviderOrderValue(value = [], fallbackOrder = []) {
   });
 
   if (normalized.length) {
-    return normalized.slice(0, 3);
+    return normalized.slice(0, DEFAULT_PHONE_SMS_PROVIDER_ORDER.length);
   }
 
   const fallback = Array.isArray(fallbackOrder) ? fallbackOrder : [];
@@ -4678,7 +4720,7 @@ function normalizePhoneSmsProviderOrderValue(value = [], fallbackOrder = []) {
     }
     fallbackNormalized.push(provider);
   });
-  return fallbackNormalized.slice(0, 3);
+  return fallbackNormalized.slice(0, DEFAULT_PHONE_SMS_PROVIDER_ORDER.length);
 }
 function formatPhoneSmsProviderOrderSummary(order = []) {
   const normalized = normalizePhoneSmsProviderOrderValue(order, []);
@@ -4697,8 +4739,8 @@ function updatePhoneSmsProviderOrderSummary(order = []) {
   }
   if (btnPhoneSmsProviderOrderMenu) {
     btnPhoneSmsProviderOrderMenu.textContent = normalized.length
-      ? `${normalized.map((provider) => getPhoneSmsProviderLabel(provider)).join(' / ')} (${normalized.length}/3)`
-      : `未选择 (0/3)`;
+      ? `${normalized.map((provider) => getPhoneSmsProviderLabel(provider)).join(' / ')} (${normalized.length}/${DEFAULT_PHONE_SMS_PROVIDER_ORDER.length})`
+      : `未选择 (0/${DEFAULT_PHONE_SMS_PROVIDER_ORDER.length})`;
   }
 }
 
@@ -4770,7 +4812,7 @@ function renderPhoneSmsProviderOrderMenu() {
 }
 
 function syncPhoneSmsProviderOrderFromSelect(options = {}) {
-  const selectionLimit = Math.max(1, Math.floor(Number(options.maxSelection) || 3));
+  const selectionLimit = Math.max(1, Math.floor(Number(options.maxSelection) || DEFAULT_PHONE_SMS_PROVIDER_ORDER.length));
   const enforceMax = options.enforceMax !== false;
   const ensureDefault = options.ensureDefault !== false;
   const syncProvider = Boolean(options.syncProvider);
@@ -5904,7 +5946,9 @@ function updateHeroSmsPlatformDisplay() {
     return;
   }
   const provider = getSelectedPhoneSmsProvider();
-  const selected = provider === PHONE_SMS_PROVIDER_FIVE_SIM
+  const selected = provider === PHONE_SMS_PROVIDER_OTP_URL_POOL
+    ? null
+    : provider === PHONE_SMS_PROVIDER_FIVE_SIM
     ? (getSelectedFiveSimCountries()[0] || { id: DEFAULT_FIVE_SIM_COUNTRY_ID, label: DEFAULT_FIVE_SIM_COUNTRY_LABEL })
     : (provider === PHONE_SMS_PROVIDER_NEXSMS
       ? (getSelectedNexSmsCountries()[0] || { id: DEFAULT_NEX_SMS_COUNTRY_ORDER[0], label: `Country #${DEFAULT_NEX_SMS_COUNTRY_ORDER[0]}` })
@@ -8434,7 +8478,7 @@ function updatePhoneVerificationSettingsUI() {
     ? Boolean(capabilityState.canShowPhoneSettings)
     : true;
   const enabled = canShowPhoneSettings && rawEnabled;
-  const showSettings = enabled && phoneVerificationSectionExpanded;
+  const showSettings = canShowPhoneSettings && phoneVerificationSectionExpanded;
   const selectedSignupMethodForPhoneSettings = typeof getSelectedSignupMethod === 'function'
     ? getSelectedSignupMethod()
     : normalizeSignupMethod(latestState?.signupMethod || DEFAULT_SIGNUP_METHOD);
@@ -8460,6 +8504,11 @@ function updatePhoneVerificationSettingsUI() {
   const heroProvider = provider === heroProviderValue;
   const fiveSimProvider = provider === fiveSimProviderValue;
   const nexSmsProvider = provider === nexSmsProviderValue;
+  const otpUrlPoolProviderValue = typeof PHONE_SMS_PROVIDER_OTP_URL_POOL !== 'undefined'
+    ? PHONE_SMS_PROVIDER_OTP_URL_POOL
+    : 'otp-url-pool';
+  const otpUrlPoolProvider = provider === otpUrlPoolProviderValue;
+  const otpUrlPoolEnabledInOrder = providerOrderForDisplay.includes(otpUrlPoolProviderValue);
   if (rowPhoneVerificationEnabled) {
     rowPhoneVerificationEnabled.style.display = canShowPhoneSettings ? '' : 'none';
   }
@@ -8468,11 +8517,11 @@ function updatePhoneVerificationSettingsUI() {
   }
   updateSignupMethodUI();
   if (btnTogglePhoneVerificationSection) {
-    btnTogglePhoneVerificationSection.disabled = !enabled;
+    btnTogglePhoneVerificationSection.disabled = !canShowPhoneSettings;
     btnTogglePhoneVerificationSection.textContent = showSettings ? '收起设置' : '展开设置';
     btnTogglePhoneVerificationSection.title = enabled
       ? (showSettings ? '收起接码设置' : '展开接码设置')
-      : '开启接码后可展开设置';
+      : '当前 flow 不支持接码设置';
     btnTogglePhoneVerificationSection.setAttribute('aria-expanded', String(showSettings));
   }
   if (rowPhoneVerificationFold) {
@@ -8495,6 +8544,7 @@ function updatePhoneVerificationSettingsUI() {
     typeof rowNexSmsCountry !== 'undefined' ? rowNexSmsCountry : null,
     typeof rowNexSmsCountryFallback !== 'undefined' ? rowNexSmsCountryFallback : null,
     typeof rowNexSmsServiceCode !== 'undefined' ? rowNexSmsServiceCode : null,
+    typeof rowOtpUrlPoolNote !== 'undefined' ? rowOtpUrlPoolNote : null,
     typeof rowHeroSmsMaxPrice !== 'undefined' ? rowHeroSmsMaxPrice : null,
     typeof rowFiveSimOperator !== 'undefined' ? rowFiveSimOperator : null,
     typeof rowPhoneCodeSettingsGroup !== 'undefined' ? rowPhoneCodeSettingsGroup : null,
@@ -8528,6 +8578,8 @@ function updatePhoneVerificationSettingsUI() {
   if (rowNexSmsCountry) rowNexSmsCountry.style.display = showSettings && nexSmsProvider ? '' : 'none';
   if (rowNexSmsCountryFallback) rowNexSmsCountryFallback.style.display = showSettings && nexSmsProvider ? '' : 'none';
   if (rowNexSmsServiceCode) rowNexSmsServiceCode.style.display = showSettings && nexSmsProvider ? '' : 'none';
+  if (typeof rowOtpUrlPoolNote !== 'undefined' && rowOtpUrlPoolNote) rowOtpUrlPoolNote.style.display = showSettings ? '' : 'none';
+  if (rowHeroSmsMaxPrice) rowHeroSmsMaxPrice.style.display = showSettings && !otpUrlPoolProvider ? '' : 'none';
   if (rowFiveSimOperator) {
     rowFiveSimOperator.style.display = showSettings && fiveSimProvider ? '' : 'none';
   }
@@ -8743,6 +8795,7 @@ function updatePlusModeUI() {
     typeof rowHostedCheckoutVerificationPopupDelay !== 'undefined' ? rowHostedCheckoutVerificationPopupDelay : null,
     typeof rowHostedCheckoutPhone !== 'undefined' ? rowHostedCheckoutPhone : null,
     typeof rowHostedCheckoutSmsPool !== 'undefined' ? rowHostedCheckoutSmsPool : null,
+    typeof rowOtpUrlPool !== 'undefined' ? rowOtpUrlPool : null,
   ].forEach((row) => {
     if (!row) {
       return;
@@ -9534,12 +9587,21 @@ function renderStepsList() {
   stepsList.innerHTML = workflowNodes.map((node) => {
     const step = getStepIdByNodeIdForCurrentMode(node.nodeId);
     const nodeId = String(node.nodeId || '').trim();
+    const isCheckoutCreate = nodeId === 'plus-checkout-create';
+    let extraHtml = '';
+    if (isCheckoutCreate) {
+      extraHtml = `
+      <div class="checkout-url-panel" id="checkout-url-panel" style="padding:4px 8px 4px 36px;">
+        <input type="text" id="input-checkout-url-inline" class="data-input mono" style="width:100%;font-size:11px;"
+          placeholder="支付链接（自动填入或手动粘贴）" />
+      </div>`;
+    }
     return `
     <div class="step-row" data-step="${step}" data-node-id="${escapeHtml(nodeId)}" data-step-key="${escapeHtml(node.executeKey || nodeId)}">
       <div class="step-indicator" data-step="${step}" data-node-id="${escapeHtml(nodeId)}"><span class="step-num">${step || node.displayOrder || ''}</span></div>
       <button class="step-btn" data-step="${step}" data-node-id="${escapeHtml(nodeId)}" data-step-key="${escapeHtml(node.executeKey || nodeId)}">${escapeHtml(node.title)}</button>
       <span class="step-status" data-step="${step}" data-node-id="${escapeHtml(nodeId)}"></span>
-    </div>
+    </div>${extraHtml}
   `;
   }).join('');
 
@@ -9550,6 +9612,14 @@ function renderStepsList() {
   initializeManualStepActions();
   renderStepStatuses();
   updateButtonStates();
+
+  const inlineCheckoutInput = document.getElementById('input-checkout-url-inline');
+  if (inlineCheckoutInput && latestState?.plusCheckoutUrl) {
+    const url = String(latestState.plusCheckoutUrl || '').trim();
+    if (url && /^https?:\/\//i.test(url)) {
+      inlineCheckoutInput.value = url;
+    }
+  }
 }
 
 function syncStepDefinitionsForMode(plusModeEnabled = false, plusPaymentMethodOrOptions = {}, maybeOptions = {}) {
@@ -10028,6 +10098,15 @@ function applySettingsState(state) {
   if (typeof inputPlusCheckoutConversionProxy !== 'undefined' && inputPlusCheckoutConversionProxy) {
     inputPlusCheckoutConversionProxy.value = normalizePlusCheckoutConversionProxyUrlValue(state?.plusCheckoutConversionProxyUrl || '');
   }
+  {
+    const checkoutUrl = String(state?.plusCheckoutUrl || '').trim();
+    if (checkoutUrl && /^https?:\/\//i.test(checkoutUrl)) {
+      const inlineInput = document.getElementById('input-checkout-url-inline');
+      if (inlineInput) {
+        inlineInput.value = checkoutUrl;
+      }
+    }
+  }
   if (typeof inputHostedCheckoutVerificationPopupDelaySeconds !== 'undefined' && inputHostedCheckoutVerificationPopupDelaySeconds) {
     inputHostedCheckoutVerificationPopupDelaySeconds.value = String(
       normalizeHostedCheckoutVerificationPopupDelaySeconds(state?.hostedCheckoutVerificationPopupDelaySeconds)
@@ -10125,6 +10204,9 @@ function applySettingsState(state) {
     inputNexSmsServiceCode.value = typeof normalizeNexSmsServiceCodeValue === 'function'
       ? normalizeNexSmsServiceCodeValue(state?.nexSmsServiceCode || defaultNexSmsServiceCode)
       : String(state?.nexSmsServiceCode || defaultNexSmsServiceCode).trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '') || defaultNexSmsServiceCode;
+  }
+  if (typeof inputOtpUrlPool !== 'undefined' && inputOtpUrlPool) {
+    inputOtpUrlPool.value = String(state?.otpUrlPoolText || '').trim();
   }
   if (typeof inputHeroSmsReuseEnabled !== 'undefined' && inputHeroSmsReuseEnabled) {
     inputHeroSmsReuseEnabled.checked = normalizeHeroSmsReuseEnabledValue(
@@ -12436,6 +12518,7 @@ const hotmailManager = window.SidepanelHotmailManager?.createHotmailManager({
     btnImportHotmailAccounts,
     btnToggleHotmailForm,
     btnToggleHotmailList,
+    btnVerifyHotmailAccounts,
     hotmailFormShell,
     hotmailAccountsList,
     hotmailListShell,
@@ -13199,6 +13282,41 @@ async function handleSkipStep(step) {
 // Button Handlers
 // ============================================================
 
+stepsList?.addEventListener('contextmenu', async (event) => {
+  const btn = event.target.closest('.step-btn');
+  if (!btn) {
+    return;
+  }
+  event.preventDefault();
+  const step = Number(btn.dataset.step);
+  const nodeId = String(btn.dataset.nodeId || getNodeIdByStepForCurrentMode(step) || '').trim();
+  if (!nodeId) {
+    return;
+  }
+  const confirmed = await openConfirmModal({
+    title: '跳到此步',
+    message: `将跳过步骤 ${step}（${nodeId}）之前的所有步骤，直接从此步开始。确认？`,
+    confirmLabel: '跳到此步',
+    confirmVariant: 'btn-primary',
+  });
+  if (!confirmed) {
+    return;
+  }
+  try {
+    const response = await sendSidepanelMessage({
+      type: 'SKIP_TO_NODE',
+      source: 'sidepanel',
+      payload: { nodeId },
+    });
+    if (response?.error) {
+      throw new Error(response.error);
+    }
+    showToast(`已跳到步骤 ${step}（${nodeId}），可以开始执行。`, 'info');
+  } catch (err) {
+    showToast(`跳步失败：${err.message}`, 'error');
+  }
+});
+
 stepsList?.addEventListener('click', async (event) => {
   const btn = event.target.closest('.step-btn');
   if (!btn) {
@@ -13214,6 +13332,18 @@ stepsList?.addEventListener('click', async (event) => {
     const gpcCreateStep = getStepIdByKeyForCurrentMode('plus-checkout-create') || 6;
     if (step === gpcCreateStep && !(await ensureGpcApiKeyReadyForStart())) {
       return;
+    }
+    if (nodeId === 'plus-checkout-open') {
+      const inlineInput = document.getElementById('input-checkout-url-inline');
+      const inlineUrl = String(inlineInput?.value || '').trim();
+      if (inlineUrl && /^https?:\/\//i.test(inlineUrl)) {
+        await chrome.runtime.sendMessage({
+          type: 'SAVE_SETTING',
+          source: 'sidepanel',
+          payload: { manualCheckoutUrl: inlineUrl },
+        });
+        syncLatestState({ manualCheckoutUrl: inlineUrl });
+      }
     }
     if (step === 3) {
       if (inputPassword.value !== (latestState?.customPassword || '')) {
@@ -15315,6 +15445,38 @@ inputPlusHostedCheckoutOauthDelaySeconds?.addEventListener('blur', () => {
   saveSettings({ silent: true }).catch(() => { });
 });
 
+btnOpenCheckoutFromUrl?.addEventListener('click', async () => {
+  const url = String(inputManualCheckoutUrl?.value || '').trim();
+  if (!url) {
+    showToast('请先粘贴支付链接', 'warn');
+    inputManualCheckoutUrl?.focus();
+    return;
+  }
+  if (!/^https?:\/\//i.test(url)) {
+    showToast('支付链接必须以 http:// 或 https:// 开头', 'warn');
+    inputManualCheckoutUrl?.focus();
+    return;
+  }
+  btnOpenCheckoutFromUrl.disabled = true;
+  btnOpenCheckoutFromUrl.textContent = '正在打开...';
+  try {
+    const result = await chrome.runtime.sendMessage({
+      type: 'OPEN_CHECKOUT_FROM_URL',
+      payload: { url },
+    });
+    if (result?.error) {
+      showToast(result.error, 'error');
+    } else {
+      showToast('已打开支付页面，可以继续执行下一步', 'ok');
+    }
+  } catch (error) {
+    showToast(error?.message || '打开支付链接失败', 'error');
+  } finally {
+    btnOpenCheckoutFromUrl.disabled = false;
+    btnOpenCheckoutFromUrl.textContent = '从链接继续';
+  }
+});
+
 inputPlusCheckoutConversionProxy?.addEventListener('input', () => {
   markSettingsDirty(true);
   scheduleSettingsAutoSave();
@@ -15438,6 +15600,14 @@ inputNexSmsServiceCode?.addEventListener('input', () => {
 inputNexSmsServiceCode?.addEventListener('blur', () => {
   inputNexSmsServiceCode.value = normalizeNexSmsServiceCodeValue(inputNexSmsServiceCode.value);
   updateHeroSmsPlatformDisplay();
+  saveSettings({ silent: true }).catch(() => { });
+});
+inputOtpUrlPool?.addEventListener('input', () => {
+  markSettingsDirty(true);
+  scheduleSettingsAutoSave();
+});
+inputOtpUrlPool?.addEventListener('blur', () => {
+  inputOtpUrlPool.value = String(inputOtpUrlPool.value || '').trim();
   saveSettings({ silent: true }).catch(() => { });
 });
 
@@ -16364,6 +16534,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (message.payload.plusCheckoutConversionProxyUrl !== undefined && inputPlusCheckoutConversionProxy) {
         inputPlusCheckoutConversionProxy.value = normalizePlusCheckoutConversionProxyUrlValue(message.payload.plusCheckoutConversionProxyUrl);
       }
+      if (message.payload.plusCheckoutUrl !== undefined) {
+        const checkoutUrl = String(message.payload.plusCheckoutUrl || '').trim();
+        if (checkoutUrl && /^https?:\/\//i.test(checkoutUrl)) {
+          const inlineInput = document.getElementById('input-checkout-url-inline');
+          if (inlineInput) {
+            inlineInput.value = checkoutUrl;
+          }
+          if (typeof inputManualCheckoutUrl !== 'undefined' && inputManualCheckoutUrl) {
+            inputManualCheckoutUrl.value = checkoutUrl;
+          }
+        }
+      }
       if (message.payload.hostedCheckoutVerificationPopupDelaySeconds !== undefined && inputHostedCheckoutVerificationPopupDelaySeconds) {
         inputHostedCheckoutVerificationPopupDelaySeconds.value = String(
           normalizeHostedCheckoutVerificationPopupDelaySeconds(message.payload.hostedCheckoutVerificationPopupDelaySeconds)
@@ -16445,6 +16627,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       }
       if (message.payload.nexSmsServiceCode !== undefined && inputNexSmsServiceCode) {
         inputNexSmsServiceCode.value = normalizeNexSmsServiceCodeValue(message.payload.nexSmsServiceCode);
+      }
+      if (message.payload.otpUrlPoolText !== undefined && inputOtpUrlPool) {
+        inputOtpUrlPool.value = String(message.payload.otpUrlPoolText || '').trim();
       }
       if (
         (message.payload.phoneSmsReuseEnabled !== undefined

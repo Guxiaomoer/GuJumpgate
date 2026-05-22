@@ -5,11 +5,13 @@
   const PROVIDER_HERO_SMS = 'hero-sms';
   const PROVIDER_FIVE_SIM = '5sim';
   const PROVIDER_NEXSMS = 'nexsms';
+  const PROVIDER_OTP_URL_POOL = 'otp-url-pool';
   const DEFAULT_PROVIDER = PROVIDER_HERO_SMS;
   const DEFAULT_PROVIDER_ORDER = Object.freeze([
     PROVIDER_HERO_SMS,
     PROVIDER_FIVE_SIM,
     PROVIDER_NEXSMS,
+    PROVIDER_OTP_URL_POOL,
   ]);
   const PROVIDER_DEFINITIONS = Object.freeze({
     [PROVIDER_HERO_SMS]: Object.freeze({
@@ -26,6 +28,11 @@
       id: PROVIDER_NEXSMS,
       label: 'NexSMS',
       moduleKey: 'PhoneSmsNexSmsProvider',
+    }),
+    [PROVIDER_OTP_URL_POOL]: Object.freeze({
+      id: PROVIDER_OTP_URL_POOL,
+      label: 'OTP URL 池',
+      moduleKey: 'PhoneSmsOtpUrlPoolProvider',
     }),
   });
 
@@ -125,6 +132,7 @@
     PROVIDER_HERO_SMS,
     PROVIDER_FIVE_SIM,
     PROVIDER_NEXSMS,
+    PROVIDER_OTP_URL_POOL,
     DEFAULT_PROVIDER,
     DEFAULT_PROVIDER_ORDER,
     PROVIDER_DEFINITIONS,

@@ -11,6 +11,7 @@ importScripts(
   'gopay-utils.js',
   'phone-sms/providers/hero-sms.js',
   'phone-sms/providers/five-sim.js',
+  'phone-sms/providers/otp-url-pool.js',
   'phone-sms/providers/registry.js',
   'background/phone-verification-flow.js',
   'background/account-run-history.js',
@@ -605,11 +606,13 @@ const PHONE_SMS_PROVIDER_5SIM = '5sim';
 const PHONE_SMS_PROVIDER_HERO_SMS = PHONE_SMS_PROVIDER_HERO;
 const PHONE_SMS_PROVIDER_FIVE_SIM = PHONE_SMS_PROVIDER_5SIM;
 const PHONE_SMS_PROVIDER_NEXSMS = 'nexsms';
+const PHONE_SMS_PROVIDER_OTP_URL_POOL = 'otp-url-pool';
 const DEFAULT_PHONE_SMS_PROVIDER = PHONE_SMS_PROVIDER_HERO;
 const DEFAULT_PHONE_SMS_PROVIDER_ORDER = Object.freeze([
   PHONE_SMS_PROVIDER_HERO,
   PHONE_SMS_PROVIDER_5SIM,
   PHONE_SMS_PROVIDER_NEXSMS,
+  PHONE_SMS_PROVIDER_OTP_URL_POOL,
 ]);
 const DEFAULT_FIVE_SIM_BASE_URL = 'https://5sim.net/v1';
 const DEFAULT_FIVE_SIM_PRODUCT = 'openai';
@@ -1136,7 +1139,10 @@ const PERSISTED_SETTING_DEFAULTS = {
   nexSmsApiKey: '',
   nexSmsCountryOrder: [...DEFAULT_NEX_SMS_COUNTRY_ORDER],
   nexSmsServiceCode: DEFAULT_NEX_SMS_SERVICE_CODE,
+  otpUrlPoolText: '',
+  otpUrlPoolUsage: {},
   phonePreferredActivation: null,
+  manualCheckoutUrl: '',
 };
 
 const PERSISTED_SETTING_KEYS = Object.keys(PERSISTED_SETTING_DEFAULTS);
@@ -1638,6 +1644,9 @@ function normalizePhoneSmsProvider(value = '') {
   }
   if (normalized === PHONE_SMS_PROVIDER_NEXSMS) {
     return PHONE_SMS_PROVIDER_NEXSMS;
+  }
+  if (normalized === PHONE_SMS_PROVIDER_OTP_URL_POOL) {
+    return PHONE_SMS_PROVIDER_OTP_URL_POOL;
   }
   return PHONE_SMS_PROVIDER_HERO_SMS;
 }
@@ -3355,6 +3364,10 @@ function normalizePersistentSettingValue(key, value) {
       return normalizeNexSmsCountryOrder(value);
     case 'nexSmsServiceCode':
       return normalizeNexSmsServiceCode(value);
+    case 'otpUrlPoolText':
+      return String(value || '').trim();
+    case 'otpUrlPoolUsage':
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
     case 'phonePreferredActivation':
       return normalizePhonePreferredActivation(value);
     default:
@@ -10356,6 +10369,50 @@ async function ensureManualInteractionAllowed(actionLabel) {
   return state;
 }
 
+async function skipToNode(targetNodeId) {
+  const state = await ensureManualInteractionAllowed('跳到指定步骤');
+  const normalizedTargetNodeId = String(targetNodeId || '').trim();
+  const activeNodeIds = getNodeIdsForState(state);
+
+  if (!normalizedTargetNodeId || !activeNodeIds.includes(normalizedTargetNodeId)) {
+    throw new Error(`无效目标节点：${normalizedTargetNodeId || targetNodeId}`);
+  }
+
+  const targetIndex = activeNodeIds.indexOf(normalizedTargetNodeId);
+  if (targetIndex <= 0) {
+    return { ok: true, skippedNodes: [], targetNodeId: normalizedTargetNodeId };
+  }
+
+  const statuses = normalizeStatusMapForNodes(state.nodeStatuses || {}, state);
+  const skippedNodes = [];
+  const nodeStatuses = { ...(state.nodeStatuses || {}) };
+
+  for (let i = 0; i < targetIndex; i++) {
+    const nodeId = activeNodeIds[i];
+    const currentStatus = statuses[nodeId];
+    if (currentStatus === 'running') {
+      throw new Error(`节点 ${nodeId} 正在运行中，不能跳过。`);
+    }
+    if (!isStepDoneStatus(currentStatus)) {
+      nodeStatuses[nodeId] = 'skipped';
+      skippedNodes.push(nodeId);
+    }
+  }
+
+  if (skippedNodes.length) {
+    await setState({ nodeStatuses });
+    for (const nodeId of skippedNodes) {
+      chrome.runtime.sendMessage({
+        type: 'NODE_STATUS_CHANGED',
+        payload: { nodeId, status: 'skipped' },
+      }).catch(() => {});
+    }
+    await addLog(`已跳过 ${skippedNodes.length} 个节点，跳到节点 ${normalizedTargetNodeId}：${skippedNodes.join('、')}`, 'warn');
+  }
+
+  return { ok: true, skippedNodes, targetNodeId: normalizedTargetNodeId };
+}
+
 async function skipNode(nodeId) {
   const state = await ensureManualInteractionAllowed('跳过步骤');
   const normalizedNodeId = String(nodeId || '').trim();
@@ -13298,6 +13355,7 @@ const phoneVerificationHelpers = self.MultiPageBackgroundPhoneVerification?.crea
   sleepWithStop,
   throwIfStopped,
   createFiveSimProvider: self.PhoneSmsFiveSimProvider?.createProvider,
+  createOtpUrlPoolProvider: self.PhoneSmsOtpUrlPoolProvider?.createProvider,
 });
 const step1Executor = self.MultiPageBackgroundStep1?.createStep1Executor({
   addLog,
@@ -13466,7 +13524,10 @@ const plusCheckoutCreateExecutor = self.MultiPageBackgroundPlusCheckoutCreate?.c
   markCurrentRegistrationAccountUsed,
   registerTab,
   sendTabMessageUntilStopped,
+  setNodeStatus,
   setState,
+  signupPageInjectFiles: SIGNUP_PAGE_INJECT_FILES,
+  executeChatGptWebLoginCodeStep: (state) => step8Executor.executeStep8(state),
   sleepWithStop,
   throwIfStopped,
   waitForTabCompleteUntilStopped,
@@ -13647,6 +13708,7 @@ const stepExecutorsByKey = {
   'wait-registration-success': (state) => step6Executor.executeStep6(state),
   'local-cpa-json-export': (state) => step6Executor.executeLocalCpaJsonNoRtExport(state),
   'plus-checkout-create': (state) => plusCheckoutCreateExecutor.executePlusCheckoutCreate(state),
+  'plus-checkout-open': (state) => plusCheckoutCreateExecutor.executePlusCheckoutOpen(state),
   'plus-checkout-billing': (state) => plusCheckoutBillingExecutor.executePlusCheckoutBilling(state),
   'gopay-subscription-confirm': (state) => goPayManualConfirmExecutor.executeGoPayManualConfirm(state),
   'paypal-approve': (state) => normalizePlusPaymentMethod(state?.plusPaymentMethod) === PLUS_PAYMENT_METHOD_GOPAY
@@ -13793,6 +13855,7 @@ const messageRouter = self.MultiPageBackgroundMessageRouter?.createMessageRouter
   setNodeStatus,
   skipAutoRunCountdown,
   skipNode,
+  skipToNode,
   startContributionFlow: (...args) => contributionOAuthManager?.startContributionFlow?.(...args),
   startAutoRunLoop,
   pollContributionStatus: (...args) => contributionOAuthManager?.pollContributionStatus?.(...args),

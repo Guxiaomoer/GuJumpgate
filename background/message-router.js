@@ -177,6 +177,7 @@
       setNodeStatus,
       skipAutoRunCountdown,
       skipNode,
+      skipToNode,
       startContributionFlow,
       startAutoRunLoop,
       deleteMail2925Account,
@@ -336,7 +337,7 @@
       if (normalizedNodeId !== 'plus-checkout-create') {
         return false;
       }
-      return normalizePlusPaymentMethod(state?.plusPaymentMethod) === 'paypal';
+      return false;
     }
 
     async function executeNodeForManualChain(nodeId) {
@@ -1390,6 +1391,14 @@
           return await skipNode(nodeId);
         }
 
+        case 'SKIP_TO_NODE': {
+          const targetNodeId = String(message.payload?.nodeId || '').trim();
+          if (!targetNodeId) {
+            throw new Error('SKIP_TO_NODE 缺少 nodeId。');
+          }
+          return await skipToNode(targetNodeId);
+        }
+
         case 'SAVE_SETTING': {
           const currentState = await getState();
           const updates = buildPersistentSettingsPayload(message.payload || {});
@@ -1706,6 +1715,56 @@
             }
             throw err;
           }
+        }
+
+        case 'VERIFY_HOTMAIL_ACCOUNTS': {
+          const requestedIds = Array.isArray(message.payload?.accountIds)
+            ? message.payload.accountIds.map((id) => String(id || '').trim()).filter(Boolean)
+            : [];
+          const initialState = await getState();
+          const initialAccounts = normalizeHotmailAccounts(initialState.hotmailAccounts);
+          const targetIds = requestedIds.length
+            ? requestedIds
+            : initialAccounts
+              .filter((account) => account && !account.used && account.status !== 'authorized')
+              .map((account) => account.id);
+          const results = [];
+
+          for (const accountId of targetIds) {
+            try {
+              const result = await verifyHotmailAccount(accountId);
+              await setCurrentHotmailAccount(result.account.id, { markUsed: false, syncEmail: true });
+              await addLog(`Hotmail 账号 ${result.account.email} 校验通过，可直接用于收信。`, 'ok');
+              results.push({
+                accountId,
+                ok: true,
+                email: result.account.email,
+                messageCount: result.messageCount,
+              });
+            } catch (err) {
+              const state = await getState();
+              const accounts = normalizeHotmailAccounts(state.hotmailAccounts);
+              const target = findHotmailAccount(accounts, accountId);
+              if (target) {
+                target.status = 'error';
+                target.lastError = err.message;
+                await syncHotmailAccounts(accounts.map((item) => (item.id === target.id ? target : item)));
+              }
+              await addLog(`Hotmail 账号 ${target?.email || accountId} 校验失败：${err.message}`, 'warn');
+              results.push({
+                accountId,
+                ok: false,
+                email: target?.email || '',
+                error: err.message,
+              });
+            }
+          }
+
+          const latestState = await getState();
+          const accounts = normalizeHotmailAccounts(latestState.hotmailAccounts);
+          const successCount = results.filter((item) => item.ok).length;
+          const failureCount = results.length - successCount;
+          return { ok: true, accounts, results, successCount, failureCount };
         }
 
         case 'TEST_HOTMAIL_ACCOUNT': {

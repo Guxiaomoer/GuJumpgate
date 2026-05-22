@@ -29,6 +29,7 @@
       DEFAULT_NEX_SMS_SERVICE_CODE = 'ot',
       DEFAULT_HERO_SMS_REUSE_ENABLED = true,
       createFiveSimProvider = null,
+      createOtpUrlPoolProvider = null,
       HERO_SMS_COUNTRY_ID = 52,
       HERO_SMS_COUNTRY_LABEL = 'Thailand',
       HERO_SMS_SERVICE_CODE = 'dr',
@@ -83,11 +84,13 @@
     const PHONE_SMS_PROVIDER_HERO_SMS = PHONE_SMS_PROVIDER_HERO;
     const PHONE_SMS_PROVIDER_FIVE_SIM = PHONE_SMS_PROVIDER_5SIM;
     const PHONE_SMS_PROVIDER_NEXSMS = 'nexsms';
+    const PHONE_SMS_PROVIDER_OTP_URL_POOL = 'otp-url-pool';
     const DEFAULT_PHONE_SMS_PROVIDER = PHONE_SMS_PROVIDER_HERO;
     const DEFAULT_PHONE_SMS_PROVIDER_ORDER = Object.freeze([
       PHONE_SMS_PROVIDER_HERO,
       PHONE_SMS_PROVIDER_5SIM,
       PHONE_SMS_PROVIDER_NEXSMS,
+      PHONE_SMS_PROVIDER_OTP_URL_POOL,
     ]);
     const MAX_PHONE_REUSABLE_POOL = 12;
     const PHONE_CODE_TIMEOUT_ERROR_PREFIX = 'PHONE_CODE_TIMEOUT::';
@@ -190,6 +193,9 @@
       }
       if (normalized === PHONE_SMS_PROVIDER_NEXSMS) {
         return PHONE_SMS_PROVIDER_NEXSMS;
+      }
+      if (normalized === PHONE_SMS_PROVIDER_OTP_URL_POOL) {
+        return PHONE_SMS_PROVIDER_OTP_URL_POOL;
       }
       return PHONE_SMS_PROVIDER_HERO;
     }
@@ -634,7 +640,7 @@
       });
 
       if (normalized.length) {
-        return normalized.slice(0, 3);
+        return normalized.slice(0, DEFAULT_PHONE_SMS_PROVIDER_ORDER.length);
       }
 
       const fallback = Array.isArray(fallbackOrder) ? fallbackOrder : [];
@@ -650,7 +656,7 @@
         fallbackNormalized.push(provider);
       });
 
-      return fallbackNormalized.slice(0, 3);
+      return fallbackNormalized.slice(0, DEFAULT_PHONE_SMS_PROVIDER_ORDER.length);
     }
     function resolvePhoneProviderOrder(state = {}, preferredProvider = '') {
       const currentProvider = normalizePhoneSmsProvider(
@@ -905,6 +911,9 @@
       if (provider === PHONE_SMS_PROVIDER_NEXSMS) {
         return 'NexSMS';
       }
+      if (provider === PHONE_SMS_PROVIDER_OTP_URL_POOL) {
+        return 'OTP URL 池';
+      }
       return 'HeroSMS';
     }
 
@@ -1141,6 +1150,27 @@
 
     function getFiveSimProviderForState(_state = {}) {
       return createResolvedFiveSimProvider();
+    }
+
+    function createResolvedOtpUrlPoolProvider() {
+      const rootScope = typeof self !== 'undefined' ? self : globalThis;
+      const factory = createOtpUrlPoolProvider || rootScope.PhoneSmsOtpUrlPoolProvider?.createProvider;
+      if (typeof factory !== 'function') {
+        return null;
+      }
+      return factory({
+        addLog,
+        broadcastDataUpdate,
+        fetchImpl,
+        requestTimeoutMs: DEFAULT_PHONE_REQUEST_TIMEOUT_MS,
+        setState,
+        sleepWithStop,
+        throwIfStopped,
+      });
+    }
+
+    function getOtpUrlPoolProviderForState(_state = {}) {
+      return createResolvedOtpUrlPoolProvider();
     }
 
     function normalizeFiveSimCountryId(value, fallback = 'england') {
@@ -3554,6 +3584,12 @@
           return provider.requestActivation(state, options);
         }
       }
+      if (normalizePhoneSmsProvider(state?.phoneSmsProvider) === PHONE_SMS_PROVIDER_OTP_URL_POOL) {
+        const provider = getOtpUrlPoolProviderForState(state);
+        if (provider) {
+          return provider.requestActivation(state, options);
+        }
+      }
       const config = resolvePhoneConfig(state);
       if (config.provider === PHONE_SMS_PROVIDER_5SIM) {
         return requestFiveSimActivation(state, options);
@@ -4006,6 +4042,13 @@
           return;
         }
       }
+      if (getActivationProviderId(activation, state) === PHONE_SMS_PROVIDER_OTP_URL_POOL) {
+        const provider = getOtpUrlPoolProviderForState(state);
+        if (provider) {
+          await provider.finishActivation(state, activation);
+          return;
+        }
+      }
       await setPhoneActivationStatus(state, activation, 6, 'HeroSMS setStatus(6)');
     }
 
@@ -4022,6 +4065,13 @@
         }
         if (getActivationProviderId(activation, state) === PHONE_SMS_PROVIDER_FIVE_SIM) {
           const provider = getFiveSimProviderForState(state);
+          if (provider) {
+            await provider.cancelActivation(state, activation);
+            return;
+          }
+        }
+        if (getActivationProviderId(activation, state) === PHONE_SMS_PROVIDER_OTP_URL_POOL) {
+          const provider = getOtpUrlPoolProviderForState(state);
           if (provider) {
             await provider.cancelActivation(state, activation);
             return;
@@ -4103,12 +4153,20 @@
     }
 
     async function requestAdditionalPhoneSms(state = {}, activation) {
+      const activationProvider = getActivationProviderId(activation, state);
+      if (activationProvider === PHONE_SMS_PROVIDER_OTP_URL_POOL) {
+        const provider = getOtpUrlPoolProviderForState(state);
+        if (provider && typeof provider.requestAdditionalSms === 'function') {
+          await provider.requestAdditionalSms(state, activation);
+        }
+        return;
+      }
       const config = resolvePhoneConfig(state);
       if (config.provider !== PHONE_SMS_PROVIDER_HERO) {
         return;
       }
       try {
-        if (getActivationProviderId(activation, state) === PHONE_SMS_PROVIDER_FIVE_SIM) {
+        if (activationProvider === PHONE_SMS_PROVIDER_FIVE_SIM) {
           // 5sim does not expose a HeroSMS-style setStatus(3) resend primitive.
           return;
         }
@@ -4253,6 +4311,12 @@
       }
       if (getActivationProviderId(normalizedActivation, state) === PHONE_SMS_PROVIDER_FIVE_SIM) {
         const provider = getFiveSimProviderForState(state);
+        if (provider) {
+          return provider.pollActivationCode(state, normalizedActivation, options);
+        }
+      }
+      if (getActivationProviderId(normalizedActivation, state) === PHONE_SMS_PROVIDER_OTP_URL_POOL) {
+        const provider = getOtpUrlPoolProviderForState(state);
         if (provider) {
           return provider.pollActivationCode(state, normalizedActivation, options);
         }

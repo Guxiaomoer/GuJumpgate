@@ -409,6 +409,19 @@
           </div>
         </div>
       </div>
+      <div class="data-row data-check-row" id="row-otp-url-pool" style="display:none;">
+        <span class="data-label">CodeX 接码池</span>
+        <div class="hotmail-import-box hosted-sms-pool-box">
+          <div class="section-mini-header">
+            <div class="section-mini-copy">
+              <span class="section-label">CodeX 接码池</span>
+              <span class="data-value">CodeX/OAuth 手机验证号码和验证码接口按行绑定</span>
+            </div>
+          </div>
+          <textarea id="input-otp-url-pool" class="data-textarea mono" rows="4"
+            placeholder="手机号----CodeX 验证码接口 URL&#10;手机号----https://otp.985008.xyz?token=...----已用次数可选"></textarea>
+        </div>
+      </div>
       <div class="data-row" id="row-gpc-helper-api" style="display:none;">
         <span class="data-label">GPC API</span>
         <div class="data-inline">
@@ -895,6 +908,7 @@
           <button id="btn-toggle-hotmail-form" class="btn btn-outline btn-xs" type="button"
             aria-expanded="false">添加账号</button>
           <button id="btn-hotmail-usage-guide" class="btn btn-ghost btn-xs" type="button">使用教程</button>
+          <button id="btn-verify-hotmail-accounts" class="btn btn-outline btn-xs" type="button">批量校验</button>
           <button id="btn-clear-used-hotmail-accounts" class="btn btn-ghost btn-xs" type="button">清空已用</button>
           <button id="btn-delete-all-hotmail-accounts" class="btn btn-ghost btn-xs" type="button">全部删除</button>
           <button id="btn-toggle-hotmail-list" class="btn btn-ghost btn-xs" type="button"
@@ -1408,7 +1422,7 @@
     <div id="phone-verification-section" class="data-card phone-verification-card">
       <div class="section-mini-header">
         <div class="section-mini-copy">
-          <span class="section-label">接码设置</span>
+          <span class="section-label">CodeX 接码设置</span>
           <span class="data-value"></span>
         </div>
         <div id="row-phone-verification-enabled" class="section-mini-actions phone-verification-header-actions">
@@ -1454,20 +1468,22 @@
                 <option value="hero-sms">HeroSMS</option>
                 <option value="5sim">5sim</option>
                 <option value="nexsms">NexSMS</option>
+                <option value="otp-url-pool">OTP URL 池</option>
               </select>
             </div>
             <div class="data-row" id="row-phone-sms-provider-order" style="display:none;">
               <span class="data-label">服务商顺序</span>
               <div class="data-inline hero-sms-country-stack">
-                <select id="select-phone-sms-provider-order" class="data-input mono" multiple size="3" style="display:none;">
+                <select id="select-phone-sms-provider-order" class="data-input mono" multiple size="4" style="display:none;">
                   <option value="hero-sms" selected>HeroSMS</option>
                   <option value="5sim" selected>5sim</option>
                   <option value="nexsms" selected>NexSMS</option>
+                  <option value="otp-url-pool" selected>OTP URL 池</option>
                 </select>
                 <div class="hero-sms-country-mainline">
                   <div id="phone-sms-provider-order-menu-shell" class="hero-sms-country-menu">
                     <button id="btn-phone-sms-provider-order-menu" class="btn btn-outline btn-sm hero-sms-country-menu-btn" type="button" aria-haspopup="listbox" aria-expanded="false">
-                      HeroSMS / 5sim / NexSMS (3/3)
+                      HeroSMS / 5sim / NexSMS / OTP URL 池 (4/4)
                     </button>
                     <div id="phone-sms-provider-order-menu" class="hero-sms-country-menu-dropdown" role="listbox" aria-multiselectable="true" hidden></div>
                   </div>
@@ -1610,6 +1626,10 @@
               <span class="data-label">服务代码</span>
               <input type="text" id="input-nex-sms-service-code" class="data-input mono"
                 placeholder="ot" />
+            </div>
+            <div class="data-row" id="row-otp-url-pool-note" style="display:none;">
+              <span class="data-label">CodeX 接码号码池</span>
+              <span class="data-value">请在上方 Plus 区域的 CodeX 接码池中配置。</span>
             </div>
             <div class="data-row" id="row-hero-sms-max-price" style="display:none;">
               <span class="data-label">价格区间</span>
@@ -1889,6 +1909,7 @@
   <script src="../gopay-utils.js"></script>
   <script src="../phone-sms/providers/hero-sms.js"></script>
   <script src="../phone-sms/providers/five-sim.js"></script>
+  <script src="../phone-sms/providers/otp-url-pool.js"></script>
   <script src="../phone-sms/providers/registry.js"></script>
   <script src="../icloud-utils.js"></script>
   <script src="../mail-provider-utils.js"></script>

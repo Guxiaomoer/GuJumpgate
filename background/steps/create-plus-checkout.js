@@ -57,7 +57,10 @@
       registerTab,
       restoreCheckoutScopedProxySnapshot = null,
       sendTabMessageUntilStopped,
+      setNodeStatus = async () => {},
       setState,
+      signupPageInjectFiles = [],
+      executeChatGptWebLoginCodeStep = null,
       sleepWithStop,
       waitForTabCompleteUntilStopped,
       waitForTabUrlMatchUntilStopped = null,
@@ -923,14 +926,21 @@ function FindProxyForURL(url, host) {
     }
 
     function extractHostedCheckoutVerificationCode(payload = {}) {
+      const nested = payload?.data;
       const candidates = [
-        payload?.data,
-        payload?.code,
+        typeof nested === 'object' && nested !== null ? nested?.code : null,
+        typeof nested === 'object' && nested !== null ? nested?.text : null,
+        typeof nested === 'object' && nested !== null ? nested?.message : null,
+        typeof nested === 'string' ? nested : null,
+        typeof payload?.code === 'string' ? payload.code : null,
         payload?.text,
         payload?.message,
         payload,
       ];
       for (const candidate of candidates) {
+        if (candidate == null || typeof candidate === 'object') {
+          continue;
+        }
         const text = String(candidate || '').trim();
         if (!text) {
           continue;
@@ -1599,6 +1609,149 @@ function FindProxyForURL(url, host) {
       return String(sessionResult?.accessToken || sessionResult?.session?.accessToken || '').trim();
     }
 
+    function isChatGptWebUrl(url = '') {
+      return /^https:\/\/(?:chatgpt\.com|www\.chatgpt\.com|chat\.openai\.com)(?:[/?#]|$)/i.test(String(url || ''));
+    }
+
+    function resolveChatGptWebLoginEmail(state = {}) {
+      return String(
+        state?.email
+        || state?.accountIdentifier
+        || state?.registrationEmailState?.current
+        || ''
+      ).trim();
+    }
+
+    function resolveChatGptWebLoginPassword(state = {}) {
+      return String(state?.password || state?.customPassword || '').trim();
+    }
+
+    async function waitForChatGptWebSessionAccessToken(tabId, options = {}) {
+      const timeoutMs = Math.max(5000, Number(options.timeoutMs) || 90000);
+      const retryDelayMs = Math.max(500, Number(options.retryDelayMs) || 1500);
+      const startedAt = Date.now();
+      let lastError = null;
+      while (Date.now() - startedAt < timeoutMs) {
+        throwIfStopped();
+        const tab = await chrome.tabs.get(tabId).catch(() => null);
+        if (!tab) {
+          throw new Error('从链接继续支付：ChatGPT 登录页已关闭，无法确认登录态。');
+        }
+        if (isChatGptWebUrl(tab.url || '')) {
+          try {
+            const accessToken = await readAccessTokenFromChatGptSessionTab(tabId);
+            if (accessToken) {
+              return accessToken;
+            }
+          } catch (error) {
+            lastError = error;
+          }
+        }
+        await sleepWithStop(retryDelayMs);
+      }
+      throw new Error(`从链接继续支付：等待 ChatGPT Web 登录态超时${lastError ? `：${lastError?.message || String(lastError)}` : ''}`);
+    }
+
+    async function ensureSignupPageReadyOnTab(tabId) {
+      const files = Array.isArray(signupPageInjectFiles) && signupPageInjectFiles.length
+        ? signupPageInjectFiles
+        : ['content/utils.js', 'content/operation-delay.js', 'content/auth-page-recovery.js', 'content/phone-country-utils.js', 'content/phone-auth.js', 'content/signup-page.js'];
+      await ensureContentScriptReadyOnTabUntilStopped('signup-page', tabId, {
+        inject: files,
+        injectSource: 'signup-page',
+        logMessage: '从链接继续支付：正在等待 ChatGPT 登录页面脚本就绪...',
+      });
+      if (typeof registerTab === 'function') {
+        await registerTab('signup-page', tabId);
+      }
+    }
+
+    async function submitChatGptWebLogin(tabId, state = {}) {
+      const email = resolveChatGptWebLoginEmail(state);
+      const password = resolveChatGptWebLoginPassword(state);
+      if (!email) {
+        throw new Error('从链接继续支付：自动登录 ChatGPT 缺少邮箱。');
+      }
+      if (!password) {
+        throw new Error('从链接继续支付：自动登录 ChatGPT 缺少密码。');
+      }
+      await ensureSignupPageReadyOnTab(tabId);
+      const result = await sendTabMessageUntilStopped(tabId, 'signup-page', {
+        type: 'EXECUTE_NODE',
+        nodeId: 'oauth-login',
+        step: 7,
+        source: 'background',
+        payload: {
+          email,
+          accountIdentifier: email,
+          loginIdentifierType: 'email',
+          password,
+          visibleStep: 7,
+        },
+      });
+      if (result?.error) {
+        throw new Error(result.error);
+      }
+      return result || {};
+    }
+
+    async function ensureChatGptWebSessionBeforeCheckoutOpen(state = {}) {
+      await addLog('从链接继续支付：正在打开 ChatGPT，确认 Web 登录态...', 'info');
+      const sessionTabId = await openFreshChatGptTabForCheckoutCreate();
+      try {
+        const existingAccessToken = await waitForChatGptWebSessionAccessToken(sessionTabId, {
+          timeoutMs: 12000,
+          retryDelayMs: 1000,
+        }).catch(() => '');
+        if (existingAccessToken) {
+          await addLog('从链接继续支付：ChatGPT Web session 已有效。', 'ok');
+          return sessionTabId;
+        }
+
+        await addLog('从链接继续支付：ChatGPT Web session 无效，正在自动登录...', 'warn');
+        const loginResult = await submitChatGptWebLogin(sessionTabId, state);
+        const immediateAccessToken = await waitForChatGptWebSessionAccessToken(sessionTabId, {
+          timeoutMs: 12000,
+          retryDelayMs: 1000,
+        }).catch(() => '');
+        if (immediateAccessToken) {
+          await addLog('从链接继续支付：ChatGPT Web 登录成功。', 'ok');
+          return sessionTabId;
+        }
+
+        if (loginResult?.state === 'oauth_consent_page' || loginResult?.directOAuthConsentPage) {
+          throw new Error('从链接继续支付：登录流程进入 OAuth 授权页，已停止以避免执行 Codex/OAuth consent。');
+        }
+        if (loginResult?.state === 'phone_verification_page' || loginResult?.phoneVerificationPage || loginResult?.addPhonePage) {
+          throw new Error('从链接继续支付：ChatGPT Web 登录进入手机号验证/添加手机号页，当前支付前登录流程不处理手机号。');
+        }
+        if (typeof executeChatGptWebLoginCodeStep !== 'function') {
+          throw new Error('从链接继续支付：登录需要邮箱验证码，但后台未提供验证码处理器。');
+        }
+
+        await addLog('从链接继续支付：登录需要邮箱验证码，正在自动获取并提交...', 'info');
+        await executeChatGptWebLoginCodeStep({
+          ...state,
+          nodeId: 'fetch-login-code',
+          visibleStep: 8,
+          accountIdentifierType: 'email',
+          accountIdentifier: resolveChatGptWebLoginEmail(state),
+          email: resolveChatGptWebLoginEmail(state),
+          step8VerificationTargetEmail: loginResult?.displayedEmail || resolveChatGptWebLoginEmail(state),
+          loginVerificationRequestedAt: loginResult?.loginVerificationRequestedAt || Date.now(),
+          oauthUrl: PLUS_CHECKOUT_ENTRY_URL,
+        });
+        await waitForChatGptWebSessionAccessToken(sessionTabId, {
+          timeoutMs: 90000,
+          retryDelayMs: 1500,
+        });
+        await addLog('从链接继续支付：ChatGPT Web 登录验证码已完成，session 已有效。', 'ok');
+        return sessionTabId;
+      } catch (error) {
+        throw error;
+      }
+    }
+
     async function generateGpcCheckoutFromApi(accessToken = '', state = {}) {
       const token = String(accessToken || '').trim();
       if (!token) {
@@ -1718,6 +1871,45 @@ function FindProxyForURL(url, host) {
       });
     }
 
+    async function executeManualCheckoutUrlCreate(manualUrl, state = {}) {
+      const url = String(manualUrl || '').trim();
+      await addLog(`步骤 6：检测到预填支付链接，直接打开 ${url}`, 'info');
+
+      const tab = typeof createAutomationTab === 'function'
+        ? await createAutomationTab({ url, active: true })
+        : await chrome.tabs.create({ url, active: true });
+      const tabId = Number(tab?.id);
+      if (!Number.isInteger(tabId)) {
+        throw new Error('步骤 6：打开预填支付链接失败，无法创建标签页。');
+      }
+      if (typeof registerTab === 'function') {
+        await registerTab(PLUS_CHECKOUT_SOURCE, tabId);
+      }
+
+      await waitForTabCompleteUntilStopped(tabId);
+      const landedTab = await waitForCheckoutSurface(tabId);
+
+      await sleepWithStop(1000);
+      await ensureContentScriptReadyOnTabUntilStopped(PLUS_CHECKOUT_SOURCE, tabId, {
+        inject: PLUS_CHECKOUT_INJECT_FILES,
+        injectSource: PLUS_CHECKOUT_SOURCE,
+        logMessage: '步骤 6：正在等待订阅页面完成加载...',
+      });
+
+      const finalUrl = String((landedTab?.url || url || '')).trim();
+      await setState({
+        plusCheckoutTabId: tabId,
+        plusCheckoutUrl: finalUrl,
+        plusCheckoutSource: 'manual-checkout-url',
+        manualCheckoutUrl: '',
+      });
+
+      await addLog('步骤 6：预填支付链接页面已就绪，准备继续下一步。', 'ok');
+      await completeNodeFromBackground('plus-checkout-create', {
+        plusCheckoutSource: 'manual-checkout-url',
+      });
+    }
+
     async function executePlusCheckoutCreate(state = {}) {
       const paymentMethod = normalizePlusPaymentMethod(state?.plusPaymentMethod);
       if (paymentMethod === PLUS_PAYMENT_METHOD_GPC_HELPER) {
@@ -1770,58 +1962,29 @@ function FindProxyForURL(url, host) {
           throw new Error(`步骤 6：${checkoutModeLabel}未返回可用的订阅链接。`);
         }
 
-        await addLog(`步骤 6：${checkoutModeLabel}已创建，正在打开订阅页面...`, 'ok');
-        await chrome.tabs.update(tabId, { url: targetCheckoutUrl, active: true });
-        await waitForTabCompleteUntilStopped(tabId);
-        const landedTab = await waitForCheckoutSurface(tabId);
-        if (landedTab?.url && landedTab.url !== targetCheckoutUrl) {
-          await addLog(`步骤 6：订阅页已继续跳转到 ${landedTab.url}，准备进入自动填写。`, 'info');
-        }
-
-        if (checkoutScopedProxySnapshot?.applied) {
-          try {
-            await maybeRestoreCheckoutConversionProxy(checkoutScopedProxySnapshot);
-          } catch (restoreError) {
-            await addLog(`步骤 6：支付转换代理释放失败：${restoreError?.message || String(restoreError || '未知错误')}`, 'warn');
-          } finally {
-            checkoutScopedProxySnapshot = null;
-          }
-        }
-
-        await sleepWithStop(1000);
-        await ensureContentScriptReadyOnTabUntilStopped(PLUS_CHECKOUT_SOURCE, tabId, {
-          inject: PLUS_CHECKOUT_INJECT_FILES,
-          injectSource: PLUS_CHECKOUT_SOURCE,
-          logMessage: '步骤 6：正在等待订阅页面完成加载...',
-        });
-
-        const finalCheckoutUrl = String((landedTab?.url || targetCheckoutUrl || '')).trim();
         await setState({
-          plusCheckoutTabId: tabId,
-          plusCheckoutUrl: finalCheckoutUrl,
+          plusCheckoutUrl: targetCheckoutUrl,
           plusCheckoutCountry: result.country || 'DE',
           plusCheckoutCurrency: result.currency || 'EUR',
-          plusReturnUrl: '',
-          plusCheckoutSource: targetCheckoutUrl === String(result?.convertedCheckoutUrl || '').trim()
-            ? 'converted-chatgpt-checkout'
-            : '',
         });
-
-        await addLog(`步骤 6：Plus Checkout 页面已就绪（${paymentMethodLabel} / ${result.country || 'DE'} ${result.currency || 'EUR'}），准备继续下一步。`, 'info');
-
-        if (shouldWaitForHostedCheckoutSuccess(state, paymentMethod)) {
-          await addLog('步骤 6：当前 hosted checkout 流程将等待支付成功页出现后，再继续 OAuth 流程。', 'info');
-          startHostedCheckoutAutomation(tabId, {
+        if (typeof broadcastDataUpdate === 'function') {
+          broadcastDataUpdate({
+            plusCheckoutUrl: targetCheckoutUrl,
             plusCheckoutCountry: result.country || 'DE',
             plusCheckoutCurrency: result.currency || 'EUR',
           });
-          return;
         }
+        await addLog(`获取支付链接：支付链接已生成并填入输入框。链接：${targetCheckoutUrl}`, 'ok');
 
         await completeNodeFromBackground('plus-checkout-create', {
           plusCheckoutCountry: result.country || 'DE',
           plusCheckoutCurrency: result.currency || 'EUR',
         });
+        if (typeof requestStop === 'function') {
+          await requestStop({
+            logMessage: '获取支付链接：支付链接已生成并填入输入框，流程已停止；请切换到支付环境后手动点击"从链接继续支付"。',
+          });
+        }
       } finally {
         if (checkoutScopedProxySnapshot?.applied) {
           try {
@@ -1833,8 +1996,76 @@ function FindProxyForURL(url, host) {
       }
     }
 
+    async function executePlusCheckoutOpen() {
+      const state = await getState();
+      const createNodeId = 'plus-checkout-create';
+      const createStatus = String((state?.nodeStatuses || {})[createNodeId] || '').trim().toLowerCase();
+      if (createStatus !== 'completed' && createStatus !== 'skipped') {
+        await setNodeStatus(createNodeId, 'skipped');
+        await addLog('从链接继续支付：已自动跳过"获取支付链接"步骤。', 'info');
+      }
+      const targetCheckoutUrl = String(state?.plusCheckoutUrl || state?.manualCheckoutUrl || '').trim();
+      if (!targetCheckoutUrl || !/^https?:\/\//i.test(targetCheckoutUrl)) {
+        throw new Error('从链接继续支付：没有可用的支付链接，请先执行"获取支付链接"或手动粘贴链接。');
+      }
+      if (!state?.plusCheckoutUrl && targetCheckoutUrl) {
+        await setState({ plusCheckoutUrl: targetCheckoutUrl });
+      }
+
+      const paymentMethod = normalizePlusPaymentMethod(state?.plusPaymentMethod);
+      const paymentMethodLabel = getPlusPaymentMethodLabel(paymentMethod);
+
+      await ensureChatGptWebSessionBeforeCheckoutOpen(state);
+      await addLog('从链接继续支付：ChatGPT Web session 已就绪，正在新标签页打开支付链接...', 'ok');
+
+      const tab = typeof createAutomationTab === 'function'
+        ? await createAutomationTab({ url: targetCheckoutUrl, active: true })
+        : await chrome.tabs.create({ url: targetCheckoutUrl, active: true });
+      const tabId = Number(tab?.id);
+      await registerTab('plus-checkout', tabId);
+
+      await addLog(`从链接继续支付：正在打开订阅页面...`, 'ok');
+      await waitForTabCompleteUntilStopped(tabId);
+      const landedTab = await waitForCheckoutSurface(tabId);
+      if (landedTab?.url && landedTab.url !== targetCheckoutUrl) {
+        await addLog(`从链接继续支付：订阅页已继续跳转到 ${landedTab.url}，准备进入自动填写。`, 'info');
+      }
+
+      await sleepWithStop(1000);
+      await ensureContentScriptReadyOnTabUntilStopped(PLUS_CHECKOUT_SOURCE, tabId, {
+        inject: PLUS_CHECKOUT_INJECT_FILES,
+        injectSource: PLUS_CHECKOUT_SOURCE,
+        logMessage: '从链接继续支付：正在等待订阅页面完成加载...',
+      });
+
+      const finalCheckoutUrl = String((landedTab?.url || targetCheckoutUrl || '')).trim();
+      await setState({
+        plusCheckoutTabId: tabId,
+        plusCheckoutUrl: finalCheckoutUrl,
+        plusReturnUrl: '',
+        plusCheckoutSource: '',
+      });
+
+      await addLog(`从链接继续支付：Checkout 页面已就绪（${paymentMethodLabel} / ${state?.plusCheckoutCountry || 'DE'} ${state?.plusCheckoutCurrency || 'EUR'}），准备继续下一步。`, 'info');
+
+      if (shouldWaitForHostedCheckoutSuccess(state, paymentMethod)) {
+        await addLog('从链接继续支付：当前 hosted checkout 流程将等待支付成功页出现后，再继续 OAuth 流程。', 'info');
+        startHostedCheckoutAutomation(tabId, {
+          plusCheckoutCountry: state?.plusCheckoutCountry || 'DE',
+          plusCheckoutCurrency: state?.plusCheckoutCurrency || 'EUR',
+        });
+        return;
+      }
+
+      await completeNodeFromBackground('plus-checkout-open', {
+        plusCheckoutCountry: state?.plusCheckoutCountry || 'DE',
+        plusCheckoutCurrency: state?.plusCheckoutCurrency || 'EUR',
+      });
+    }
+
     return {
       executePlusCheckoutCreate,
+      executePlusCheckoutOpen,
       fetchHostedCheckoutVerificationCodeManually,
     };
   }
